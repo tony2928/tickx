@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:tickx/models/ticket.dart';
 import 'package:tickx/data/db.dart';
+import 'package:tickx/services/ticket_media_store.dart';
 import 'package:tickx/services/ticket_pdf_service.dart';
 import 'package:tickx/widgets/app_notification.dart';
 import 'package:tickx/widgets/ticket_list.dart';
@@ -8,7 +9,9 @@ import 'package:tickx/widgets/ticket_detail.dart';
 import 'package:tickx/widgets/ticket_form.dart';
 
 class Home extends StatefulWidget {
-  const Home({super.key});
+  final bool enableMobileUpload;
+
+  const Home({super.key, this.enableMobileUpload = true});
 
   @override
   State<Home> createState() => _HomeState();
@@ -21,6 +24,9 @@ class _HomeState extends State<Home> {
   bool _showArchived = false;
   bool _recientesPrimero = true;
   bool _loading = true;
+  String? _loadError;
+  bool _formSaving = false;
+  bool _ticketBusy = false;
 
   @override
   void initState() {
@@ -28,19 +34,37 @@ class _HomeState extends State<Home> {
     _loadTickets();
   }
 
-  Future<void> _loadTickets() async {
+  Future<void> _loadTickets({bool showLoading = false}) async {
+    if (showLoading && mounted) {
+      setState(() {
+        _loading = true;
+        _loadError = null;
+      });
+    }
     try {
       await TicketsDatabase.init();
-    } finally {
-      if (mounted) {
-        setState(() {
-          _loading = false;
-        });
+      if (!mounted) {
+        return;
       }
+      setState(() {
+        _loading = false;
+        _loadError = null;
+      });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      setState(() {
+        _loading = false;
+        _loadError = 'No se pudieron cargar los tickets: $error';
+      });
     }
   }
 
   void _onTicketSelected(RepairTicket ticket) {
+    if (_formSaving) {
+      return;
+    }
     setState(() {
       _selectedTicket = ticket;
       _isEditing = false;
@@ -51,38 +75,91 @@ class _HomeState extends State<Home> {
   void _startCreating() {
     setState(() {
       _selectedTicket = null;
+      _showArchived = false;
       _isCreating = true;
       _isEditing = false;
     });
   }
 
-  Future<void> _saveTicket(RepairTicket ticket) async {
-    if (_isCreating) {
-      await TicketsDatabase.addTicket(ticket);
-    } else if (_isEditing) {
-      await TicketsDatabase.updateTicket(ticket);
+  Future<bool> _saveTicket(RepairTicket draft) async {
+    if (_formSaving) {
+      return false;
     }
 
-    if (!mounted) {
-      return;
-    }
+    final isNew = _isCreating;
+    final previous = isNew ? null : _selectedTicket;
+    MaterializedImages? materialized;
+    var dbCommitted = false;
 
-    setState(() {
-      _selectedTicket = ticket;
-      _isCreating = false;
-      _isEditing = false;
-    });
+    setState(() => _formSaving = true);
+
+    try {
+      final ticket = draft.copyWith(
+        imagePaths: List<String>.from(draft.imagePaths),
+      );
+      if (isNew) {
+        ticket.id = await TicketsDatabase.generateUniqueId();
+      }
+
+      materialized = await TicketMediaStore.materialize(
+        ticketId: ticket.id,
+        imagePaths: draft.imagePaths,
+        previousPaths: previous?.imagePaths ?? const [],
+      );
+      ticket.imagePaths = materialized.paths;
+
+      if (isNew) {
+        await TicketsDatabase.addTicket(ticket);
+      } else {
+        await TicketsDatabase.updateTicket(ticket);
+      }
+      dbCommitted = true;
+
+      await materialized.cleanupRemovedFiles();
+
+      if (!mounted) {
+        return true;
+      }
+      setState(() {
+        _selectedTicket = ticket;
+        _isCreating = false;
+        _isEditing = false;
+        _showArchived = false;
+        _formSaving = false;
+      });
+      return true;
+    } catch (error) {
+      if (!dbCommitted) {
+        await materialized?.rollbackNewCopies();
+      }
+      if (!mounted) {
+        return false;
+      }
+      AppNotification.show(
+        context,
+        message: 'No se pudo guardar el ticket: $error',
+        type: AppNotificationType.error,
+        duration: const Duration(seconds: 5),
+      );
+      setState(() => _formSaving = false);
+      return false;
+    }
   }
 
   void _cancelForm() {
+    if (_formSaving) {
+      return;
+    }
     setState(() {
       _isCreating = false;
       _isEditing = false;
-      // if it was creating, selected is already null
     });
   }
 
   void _toggleArchivedMode() {
+    if (_formSaving) {
+      return;
+    }
     setState(() {
       _showArchived = !_showArchived;
       _selectedTicket = null;
@@ -98,28 +175,64 @@ class _HomeState extends State<Home> {
   }
 
   Future<void> _changeTicketStatus(RepairStatus newStatus) async {
-    if (_selectedTicket != null) {
-      _selectedTicket!.status = newStatus;
-      await TicketsDatabase.updateTicket(_selectedTicket!);
+    final current = _selectedTicket;
+    if (current == null || _ticketBusy || current.status == newStatus) {
+      return;
+    }
+
+    final updated = current.copyWith(status: newStatus);
+    setState(() => _ticketBusy = true);
+    try {
+      await TicketsDatabase.updateTicket(updated);
       if (!mounted) {
         return;
       }
       setState(() {
-        _selectedTicket = _selectedTicket;
+        _selectedTicket = updated;
+        _ticketBusy = false;
       });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      AppNotification.show(
+        context,
+        message: 'No se pudo cambiar el estado: $error',
+        type: AppNotificationType.error,
+        duration: const Duration(seconds: 5),
+      );
+      setState(() => _ticketBusy = false);
     }
   }
 
   Future<void> _archiveOrUnarchiveTicket() async {
-    if (_selectedTicket != null) {
-      _selectedTicket!.isArchived = !_selectedTicket!.isArchived;
-      await TicketsDatabase.updateTicket(_selectedTicket!);
+    final current = _selectedTicket;
+    if (current == null || _ticketBusy) {
+      return;
+    }
+
+    final updated = current.copyWith(isArchived: !current.isArchived);
+    setState(() => _ticketBusy = true);
+    try {
+      await TicketsDatabase.updateTicket(updated);
       if (!mounted) {
         return;
       }
       setState(() {
-        _selectedTicket = null; // deselect after archiving/unarchiving
+        _selectedTicket = null;
+        _ticketBusy = false;
       });
+    } catch (error) {
+      if (!mounted) {
+        return;
+      }
+      AppNotification.show(
+        context,
+        message: 'No se pudo archivar o desarchivar el ticket: $error',
+        type: AppNotificationType.error,
+        duration: const Duration(seconds: 5),
+      );
+      setState(() => _ticketBusy = false);
     }
   }
 
@@ -184,9 +297,29 @@ class _HomeState extends State<Home> {
   @override
   Widget build(BuildContext context) {
     if (_loading) {
-      return const Scaffold(
+      return const Scaffold(body: Center(child: CircularProgressIndicator()));
+    }
+
+    if (_loadError != null) {
+      return Scaffold(
         body: Center(
-          child: CircularProgressIndicator(),
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Icon(Icons.error_outline, size: 48, color: Colors.red),
+                const SizedBox(height: 16),
+                Text(_loadError!, textAlign: TextAlign.center),
+                const SizedBox(height: 16),
+                FilledButton.icon(
+                  onPressed: () => _loadTickets(showLoading: true),
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar'),
+                ),
+              ],
+            ),
+          ),
         ),
       );
     }
@@ -210,7 +343,7 @@ class _HomeState extends State<Home> {
         ),
         actions: [
           TextButton.icon(
-            onPressed: _toggleOrden,
+            onPressed: _formSaving ? null : _toggleOrden,
             icon: Icon(_recientesPrimero ? Icons.south : Icons.north),
             label: Text(
               _recientesPrimero ? 'Recientes primero' : 'Antiguos primero',
@@ -218,7 +351,7 @@ class _HomeState extends State<Home> {
           ),
           const SizedBox(width: 8),
           TextButton.icon(
-            onPressed: _toggleArchivedMode,
+            onPressed: _formSaving ? null : _toggleArchivedMode,
             icon: Icon(_showArchived ? Icons.list_alt : Icons.archive),
             label: Text(_showArchived ? 'Ver Activos' : 'Ver Archivados'),
           ),
@@ -226,7 +359,7 @@ class _HomeState extends State<Home> {
           Padding(
             padding: const EdgeInsets.only(right: 16.0),
             child: FilledButton.icon(
-              onPressed: _startCreating,
+              onPressed: _formSaving ? null : _startCreating,
               icon: const Icon(Icons.add),
               label: const Text('Nuevo Equipo'),
             ),
@@ -262,10 +395,13 @@ class _HomeState extends State<Home> {
                 ),
                 child: ClipRRect(
                   borderRadius: BorderRadius.circular(16),
-                  child: TicketList(
-                    tickets: ticketsToShow,
-                    selectedTicket: _selectedTicket,
-                    onSelect: _onTicketSelected,
+                  child: AbsorbPointer(
+                    absorbing: _formSaving,
+                    child: TicketList(
+                      tickets: ticketsToShow,
+                      selectedTicket: _selectedTicket,
+                      onSelect: _onTicketSelected,
+                    ),
                   ),
                 ),
               ),
@@ -299,6 +435,7 @@ class _HomeState extends State<Home> {
     if (_isCreating || _isEditing) {
       return TicketForm(
         ticketToEdit: _isEditing ? _selectedTicket : null,
+        enableMobileUpload: widget.enableMobileUpload,
         onSave: _saveTicket,
         onCancel: _cancelForm,
       );
@@ -317,6 +454,7 @@ class _HomeState extends State<Home> {
 
     return TicketDetail(
       ticket: _selectedTicket!,
+      isBusy: _ticketBusy,
       onEdit: () => setState(() => _isEditing = true),
       onExportPdf: _exportSelectedTicketPdf,
       onPrint: _printSelectedTicket,

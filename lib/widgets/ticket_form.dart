@@ -4,19 +4,23 @@ import 'package:desktop_drop/desktop_drop.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:path/path.dart' as p;
 import 'package:qr_flutter/qr_flutter.dart';
 import 'package:tickx/services/mobile_upload_server.dart';
+import 'package:tickx/services/ticket_media_store.dart';
 import 'package:tickx/models/ticket.dart';
 import 'package:tickx/widgets/app_notification.dart';
 
 class TicketForm extends StatefulWidget {
   final RepairTicket? ticketToEdit;
-  final Function(RepairTicket) onSave;
+  final bool enableMobileUpload;
+  final Future<bool> Function(RepairTicket) onSave;
   final VoidCallback onCancel;
 
   const TicketForm({
     super.key,
     this.ticketToEdit,
+    this.enableMobileUpload = true,
     required this.onSave,
     required this.onCancel,
   });
@@ -42,6 +46,7 @@ class _TicketFormState extends State<TicketForm> {
   String? _mobileUploadUrl;
   bool _startingMobileServer = false;
   String? _mobileServerError;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -57,7 +62,7 @@ class _TicketFormState extends State<TicketForm> {
     _assessment = t?.technicianAssessment ?? '';
     _imagePaths = List<String>.from(t?.imagePaths ?? []);
 
-    if (widget.ticketToEdit == null) {
+    if (widget.ticketToEdit == null && widget.enableMobileUpload) {
       _startMobileUploadServer();
     }
   }
@@ -134,7 +139,9 @@ class _TicketFormState extends State<TicketForm> {
                       ),
                     )
                     .toList(),
-                onChanged: (v) => setState(() => _deviceType = v!),
+                onChanged: _saving
+                    ? null
+                    : (v) => setState(() => _deviceType = v!),
               ),
             ),
             const SizedBox(height: 16),
@@ -172,7 +179,7 @@ class _TicketFormState extends State<TicketForm> {
             ),
             const SizedBox(height: 24),
             _buildSectionTitle('Imágenes del equipo'),
-            if (widget.ticketToEdit == null) ...[
+            if (widget.ticketToEdit == null && widget.enableMobileUpload) ...[
               _buildMobileUploadPanel(),
               const SizedBox(height: 12),
             ],
@@ -181,7 +188,7 @@ class _TicketFormState extends State<TicketForm> {
             Align(
               alignment: Alignment.centerRight,
               child: OutlinedButton.icon(
-                onPressed: _pickImages,
+                onPressed: _saving ? null : _pickImages,
                 icon: const Icon(Icons.add_photo_alternate),
                 label: const Text('Seleccionar imágenes'),
               ),
@@ -193,15 +200,25 @@ class _TicketFormState extends State<TicketForm> {
               mainAxisAlignment: MainAxisAlignment.end,
               children: [
                 TextButton.icon(
-                  onPressed: widget.onCancel,
+                  onPressed: _saving ? null : widget.onCancel,
                   icon: const Icon(Icons.cancel),
                   label: const Text('Cancelar'),
                 ),
                 const SizedBox(width: 16),
                 FilledButton.icon(
-                  onPressed: _save,
-                  icon: const Icon(Icons.save),
-                  label: Text(isEditing ? 'Guardar Cambios' : 'Crear Registro'),
+                  onPressed: _saving ? null : _save,
+                  icon: _saving
+                      ? const SizedBox(
+                          width: 18,
+                          height: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.save),
+                  label: Text(
+                    _saving
+                        ? 'Guardando...'
+                        : (isEditing ? 'Guardar Cambios' : 'Crear Registro'),
+                  ),
                 ),
               ],
             ),
@@ -255,7 +272,7 @@ class _TicketFormState extends State<TicketForm> {
             ),
             const SizedBox(height: 8),
             OutlinedButton.icon(
-              onPressed: _startMobileUploadServer,
+              onPressed: _saving ? null : _startMobileUploadServer,
               icon: const Icon(Icons.refresh),
               label: const Text('Reintentar'),
             ),
@@ -373,6 +390,9 @@ class _TicketFormState extends State<TicketForm> {
       child: ReorderableListView.builder(
         itemCount: _imagePaths.length,
         onReorder: (oldIndex, newIndex) {
+          if (_saving) {
+            return;
+          }
           setState(() {
             if (newIndex > oldIndex) {
               newIndex -= 1;
@@ -405,7 +425,7 @@ class _TicketFormState extends State<TicketForm> {
                 ),
               ),
               title: Text(
-                path.split('\\').last,
+                p.basename(path),
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
               ),
@@ -415,11 +435,13 @@ class _TicketFormState extends State<TicketForm> {
                 children: [
                   const Icon(Icons.drag_handle),
                   IconButton(
-                    onPressed: () {
-                      setState(() {
-                        _imagePaths.removeAt(index);
-                      });
-                    },
+                    onPressed: _saving
+                        ? null
+                        : () {
+                            setState(() {
+                              _imagePaths.removeAt(index);
+                            });
+                          },
                     icon: const Icon(Icons.delete_outline),
                     tooltip: 'Quitar',
                   ),
@@ -455,15 +477,17 @@ class _TicketFormState extends State<TicketForm> {
   }) {
     return _buildInputContainer(
       child: TextFormField(
+        key: ValueKey('ticket-field-$label'),
         initialValue: initialValue,
         decoration: InputDecoration(
           labelText: label,
           prefixIcon: Icon(icon),
           alignLabelWithHint: maxLines > 1,
         ),
+        enabled: !_saving,
         maxLines: maxLines,
-        validator: (v) => v!.isEmpty ? 'Requerido' : null,
-        onSaved: (v) => onSave(v!),
+        validator: (v) => v == null || v.trim().isEmpty ? 'Requerido' : null,
+        onSaved: (v) => onSave(v ?? ''),
       ),
     );
   }
@@ -487,28 +511,54 @@ class _TicketFormState extends State<TicketForm> {
   }
 
   Future<void> _pickImages() async {
-    final result = await FilePicker.platform.pickFiles(
-      allowMultiple: true,
-      type: FileType.custom,
-      allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
-    );
+    try {
+      final result = await FilePicker.platform.pickFiles(
+        allowMultiple: true,
+        type: FileType.custom,
+        allowedExtensions: const ['jpg', 'jpeg', 'png', 'webp'],
+      );
 
-    if (result == null || result.files.isEmpty) {
-      return;
+      if (result == null || result.files.isEmpty) {
+        return;
+      }
+
+      final selected = result.paths.whereType<String>().toList();
+      _addImages(selected);
+    } catch (error) {
+      if (mounted) {
+        AppNotification.show(
+          context,
+          message: 'No se pudieron seleccionar las imágenes: $error',
+          type: AppNotificationType.error,
+        );
+      }
     }
-
-    final selected = result.paths.whereType<String>().toList();
-    _addImages(selected);
   }
 
   void _addImages(List<String> newPaths) {
+    final rejected = <String>[];
     setState(() {
       for (final path in newPaths) {
+        final extension = p.extension(path).toLowerCase();
+        if (!TicketMediaStore.supportedExtensions.contains(extension)) {
+          rejected.add(p.basename(path));
+          continue;
+        }
         if (!_imagePaths.contains(path)) {
           _imagePaths.add(path);
         }
       }
     });
+
+    if (rejected.isNotEmpty && mounted) {
+      AppNotification.show(
+        context,
+        message:
+            'Se ignoraron archivos que no son JPG, PNG o WebP: '
+            '${rejected.join(', ')}',
+        type: AppNotificationType.warning,
+      );
+    }
   }
 
   String _deviceTypeLabel(DeviceType type) {
@@ -530,6 +580,7 @@ class _TicketFormState extends State<TicketForm> {
     setState(() {
       _startingMobileServer = true;
       _mobileServerError = null;
+      _mobileUploadUrl = null;
     });
 
     try {
@@ -569,38 +620,48 @@ class _TicketFormState extends State<TicketForm> {
     }
   }
 
-  void _save() {
-    if (_formKey.currentState!.validate()) {
-      _formKey.currentState!.save();
+  Future<void> _save() async {
+    if (_saving || !_formKey.currentState!.validate()) {
+      return;
+    }
+    _formKey.currentState!.save();
 
-      RepairTicket ticket;
-      if (widget.ticketToEdit != null) {
-        ticket = widget.ticketToEdit!;
-        ticket.customerName = _name;
-        ticket.receivedBy = _receivedBy;
-        ticket.phoneNumber = _phone;
-        ticket.deviceType = _deviceType;
-        ticket.deviceModel = _deviceModel;
-        ticket.customerReportedIssue = _issue;
-        ticket.physicalCondition = _condition;
-        ticket.technicianAssessment = _assessment;
-        ticket.imagePaths = List<String>.from(_imagePaths);
-      } else {
-        ticket = RepairTicket(
-          id: 'TX-${DateTime.now().millisecondsSinceEpoch.toString().substring(8)}',
-          customerName: _name,
-          receivedBy: _receivedBy,
-          phoneNumber: _phone,
-          deviceType: _deviceType,
-          deviceModel: _deviceModel,
-          customerReportedIssue: _issue,
-          physicalCondition: _condition,
-          technicianAssessment: _assessment,
-          imagePaths: List<String>.from(_imagePaths),
-          dateReceived: DateTime.now(),
-        );
-      }
-      widget.onSave(ticket);
+    final existing = widget.ticketToEdit;
+    final ticket = existing != null
+        ? existing.copyWith(
+            customerName: _name.trim(),
+            receivedBy: _receivedBy.trim(),
+            phoneNumber: _phone.trim(),
+            deviceType: _deviceType,
+            deviceModel: _deviceModel.trim(),
+            customerReportedIssue: _issue.trim(),
+            physicalCondition: _condition.trim(),
+            technicianAssessment: _assessment.trim(),
+            imagePaths: List<String>.from(_imagePaths),
+          )
+        : RepairTicket(
+            id: '',
+            customerName: _name.trim(),
+            receivedBy: _receivedBy.trim(),
+            phoneNumber: _phone.trim(),
+            deviceType: _deviceType,
+            deviceModel: _deviceModel.trim(),
+            customerReportedIssue: _issue.trim(),
+            physicalCondition: _condition.trim(),
+            technicianAssessment: _assessment.trim(),
+            imagePaths: List<String>.from(_imagePaths),
+            dateReceived: DateTime.now(),
+          );
+
+    setState(() => _saving = true);
+    final saved = await widget.onSave(ticket);
+    if (!mounted) {
+      return;
+    }
+    setState(() => _saving = false);
+    if (!saved) {
+      // El padre ya mostró la notificación con el motivo del error.
+      return;
     }
   }
 }

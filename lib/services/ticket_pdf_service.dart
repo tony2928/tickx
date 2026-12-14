@@ -11,15 +11,32 @@ import 'package:tickx/models/ticket.dart';
 
 class TicketPdfService {
   static Future<Uint8List> buildPdfBytes(RepairTicket ticket) async {
-    final pdf = pw.Document();
+    final regularFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Roboto-Regular.ttf'),
+    );
+    final boldFont = pw.Font.ttf(
+      await rootBundle.load('assets/fonts/Roboto-Bold.ttf'),
+    );
+    final pdf = pw.Document(
+      theme: pw.ThemeData.withFont(
+        base: regularFont,
+        bold: boldFont,
+        italic: regularFont,
+        boldItalic: boldFont,
+      ),
+    );
     final dateFormat = DateFormat('dd/MM/yyyy HH:mm');
 
     final images = <pw.MemoryImage>[];
     for (final path in ticket.imagePaths) {
-      final file = File(path);
-      if (await file.exists()) {
-        final bytes = await file.readAsBytes();
-        images.add(pw.MemoryImage(bytes));
+      try {
+        final file = File(path);
+        if (await file.exists()) {
+          final bytes = await file.readAsBytes();
+          images.add(pw.MemoryImage(bytes));
+        }
+      } catch (_) {
+        // Si una imagen falta o está dañada, el PDF se genera sin ella.
       }
     }
 

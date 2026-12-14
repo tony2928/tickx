@@ -1,11 +1,14 @@
 import 'dart:io';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:tickx/models/ticket.dart';
+import 'package:tickx/widgets/app_notification.dart';
 import 'package:intl/intl.dart';
 
 class TicketDetail extends StatelessWidget {
   final RepairTicket ticket;
+  final bool isBusy;
   final VoidCallback onEdit;
   final VoidCallback onExportPdf;
   final VoidCallback onPrint;
@@ -15,6 +18,7 @@ class TicketDetail extends StatelessWidget {
   const TicketDetail({
     super.key,
     required this.ticket,
+    this.isBusy = false,
     required this.onEdit,
     required this.onExportPdf,
     required this.onPrint,
@@ -33,18 +37,21 @@ class TicketDetail extends StatelessWidget {
         children: [
           Row(
             children: [
-              Text(
-                'Ticket: ${ticket.id}',
-                style: Theme.of(context).textTheme.headlineMedium?.copyWith(
-                  fontWeight: FontWeight.bold,
+              Expanded(
+                child: Text(
+                  'Ticket: ${ticket.id}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: Theme.of(context).textTheme.headlineMedium?.copyWith(
+                    fontWeight: FontWeight.bold,
+                  ),
                 ),
               ),
-              const Spacer(),
               // Actions
               IconButton(
                 icon: const Icon(Icons.edit, color: Colors.blue),
                 tooltip: 'Editar',
-                onPressed: onEdit,
+                onPressed: isBusy ? null : onEdit,
               ),
               IconButton(
                 icon: const Icon(
@@ -62,7 +69,7 @@ class TicketDetail extends StatelessWidget {
               IconButton(
                 icon: const Icon(Icons.archive, color: Colors.red),
                 tooltip: ticket.isArchived ? 'Desarchivar' : 'Archivar',
-                onPressed: onArchive,
+                onPressed: isBusy ? null : onArchive,
               ),
               const SizedBox(width: 8),
               _buildStatusDropdown(),
@@ -89,7 +96,20 @@ class TicketDetail extends StatelessWidget {
               isThreeLine: true,
               trailing: IconButton(
                 icon: const Icon(Icons.phone),
-                onPressed: () {},
+                tooltip: 'Copiar teléfono',
+                onPressed: () async {
+                  await Clipboard.setData(
+                    ClipboardData(text: ticket.phoneNumber),
+                  );
+                  if (!context.mounted) {
+                    return;
+                  }
+                  AppNotification.show(
+                    context,
+                    message: 'Teléfono copiado: ${ticket.phoneNumber}',
+                    type: AppNotificationType.info,
+                  );
+                },
               ),
             ),
           ),
@@ -193,9 +213,11 @@ class TicketDetail extends StatelessWidget {
             color: Colors.black87,
             fontWeight: FontWeight.bold,
           ),
-          onChanged: (val) {
-            if (val != null) onStatusChange(val);
-          },
+          onChanged: isBusy
+              ? null
+              : (val) {
+                  if (val != null) onStatusChange(val);
+                },
           items: RepairStatus.values.map((status) {
             String label = '';
             switch (status) {
