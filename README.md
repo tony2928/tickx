@@ -7,14 +7,17 @@ Está pensada para uso interno del negocio: los datos se guardan localmente en l
 ## Funciones
 
 - Registro de tickets con datos del cliente, teléfono, persona que recibe, tipo de dispositivo, modelo, problema reportado, condición física y diagnóstico técnico.
-- Estados del equipo: **Recibido**, **En Reparación**, **Esperando Piezas**, **Listo para entregar** y **Entregado**.
+- Estados del equipo: **Recibido**, **En Reparación**, **Esperando Piezas**, **Listo para entregar** y **Entregado**, con barra interactiva de progreso en el detalle.
 - Lista de equipos activos y lista independiente de equipos archivados.
+- Búsqueda instantánea por cliente, modelo, folio, teléfono, quién recibe o problema reportado, con filtros por estado y conteo.
 - Orden por fecha (recientes primero o antiguos primero).
+- Atajos de teclado de escritorio: `Ctrl+N` (nuevo equipo), `Ctrl+F` (enfocar búsqueda) y `Esc` (cancelar formulario o limpiar búsqueda).
 - Fotos del equipo:
   - Selección desde la PC.
   - Arrastrar y soltar archivos (escritorio).
   - Reordenar y quitar fotos antes de guardar.
   - Carga desde el celular mediante un enlace/QR en la misma red Wi-Fi.
+  - Visor ampliado de fotos (lightbox) con zoom y navegación por teclado desde el detalle.
 - Exportación a PDF e impresión mediante el diálogo del sistema.
 - Copia del número de teléfono del cliente al portapapeles.
 - Persistencia local con Sembast; las copias de las fotos se guardan dentro de la carpeta de datos de TickX.
@@ -126,7 +129,7 @@ Las pruebas cubren:
 - Copia, conservación, eliminación y reversión de fotos administradas.
 - Token, validación de formato/tamaño y limpieza del servidor de carga móvil.
 - Generación de PDF con acentos e imágenes.
-- Flujos de interfaz: listar/ver un ticket, crear desde archivados, validación del formulario y guardado sin mutar el original.
+- Flujos de interfaz: listar/ver un ticket, búsqueda y filtros por estado, atajos de teclado, crear desde archivados, validación del formulario y guardado sin mutar el original.
 
 ## Estructura del proyecto
 
@@ -143,9 +146,11 @@ lib/
     mobile_upload_server.dart       Servidor HTTP local para fotos del celular
     ticket_pdf_service.dart         Generación, exportación e impresión de PDF
   widgets/
+    ticket_ui.dart                  Componentes y helpers compartidos de interfaz
     ticket_form.dart                Formulario de alta/edición
     ticket_detail.dart              Detalle y acciones del ticket
-    ticket_list.dart                Lista lateral
+    photo_lightbox.dart             Visor modal ampliado de fotografías
+    ticket_list.dart                Lista lateral con búsqueda y filtros
     app_notification.dart           Notificaciones flotantes
 assets/fonts/                       Fuente Roboto para PDF (con su licencia)
 test/                               Pruebas unitarias y de widgets
@@ -163,4 +168,4 @@ windows/, android/, ios/, ...       Carpetas generadas por Flutter
 
 ## Alcance actual
 
-TickX es una herramienta interna sencilla, no un sistema administrativo completo. No incluye facturación, inventario de refacciones, cuentas de usuario, permisos, historial de cambios, búsqueda avanzada, sincronización entre equipos ni respaldo automático.
+TickX es una herramienta interna sencilla, no un sistema administrativo completo. No incluye facturación, inventario de refacciones, cuentas de usuario, permisos, historial de cambios, sincronización entre equipos ni respaldo automático.

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:tickx/data/db.dart';
 import 'package:tickx/home.dart';
@@ -208,4 +209,283 @@ void main() {
     expect(saved.single.status, original.status);
     expect(original.customerName, 'Ana Pérez');
   });
+
+  testWidgets('filtra la lista por búsqueda y permite limpiar filtros', (
+    tester,
+  ) async {
+    await prepare(tester);
+    await tester.runAsync(() async {
+      await TicketsDatabase.addTicket(
+        sampleTicket(id: 'TX-BUSQ-001', customerName: 'Ana Pérez').copyWith(
+          deviceModel: 'Lenovo ThinkPad T14',
+          phoneNumber: '555-111-2222',
+          receivedBy: 'Luis',
+          customerReportedIssue: 'No enciende',
+        ),
+      );
+      await TicketsDatabase.addTicket(
+        sampleTicket(
+          id: 'TX-BUSQ-002',
+          customerName: 'Carlos Gómez',
+          status: 'inProgress',
+        ).copyWith(
+          deviceModel: 'MacBook Air M2',
+          phoneNumber: '555-333-4444',
+          receivedBy: 'Sofía',
+          customerReportedIssue: 'Bisagra dañada',
+        ),
+      );
+      await TicketsDatabase.addTicket(
+        sampleTicket(
+          id: 'TX-BUSQ-003',
+          customerName: 'Elena Ruiz',
+          status: 'ready',
+        ).copyWith(
+          deviceType: DeviceType.phone,
+          deviceModel: 'Galaxy S23',
+          phoneNumber: '555-777-8888',
+          receivedBy: 'Marcos',
+          customerReportedIssue: 'Pantalla rota',
+        ),
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(theme: appTheme, home: const Home(enableMobileUpload: false)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('3 equipos activos'), findsOneWidget);
+    expect(find.text('Ana Pérez'), findsOneWidget);
+    expect(find.text('Carlos Gómez'), findsOneWidget);
+    expect(find.text('Elena Ruiz'), findsOneWidget);
+
+    final searchField = find.byKey(const ValueKey('ticket-list-search'));
+
+    // Buscar por modelo
+    await tester.enterText(searchField, 'MacBook');
+    await tester.pumpAndSettle();
+    expect(find.text('Carlos Gómez'), findsOneWidget);
+    expect(find.text('Ana Pérez'), findsNothing);
+    expect(find.text('Elena Ruiz'), findsNothing);
+    expect(find.text('1 de 3 equipos'), findsOneWidget);
+
+    // Buscar por teléfono
+    await tester.enterText(searchField, '777-8888');
+    await tester.pumpAndSettle();
+    expect(find.text('Elena Ruiz'), findsOneWidget);
+    expect(find.text('Carlos Gómez'), findsNothing);
+
+    // Buscar por folio
+    await tester.enterText(searchField, 'tx-busq-001');
+    await tester.pumpAndSettle();
+    expect(find.text('Ana Pérez'), findsOneWidget);
+    expect(find.text('Elena Ruiz'), findsNothing);
+
+    // Buscar por quién recibe
+    await tester.enterText(searchField, 'Sofía');
+    await tester.pumpAndSettle();
+    expect(find.text('Carlos Gómez'), findsOneWidget);
+
+    // Buscar por problema reportado
+    await tester.enterText(searchField, 'Pantalla rota');
+    await tester.pumpAndSettle();
+    expect(find.text('Elena Ruiz'), findsOneWidget);
+
+    // Sin coincidencias y botón Limpiar filtros
+    await tester.enterText(searchField, 'Inexistente');
+    await tester.pumpAndSettle();
+    expect(find.text('Sin coincidencias'), findsOneWidget);
+    expect(find.text('Limpiar filtros'), findsOneWidget);
+
+    await tester.tap(find.text('Limpiar filtros'));
+    await tester.pumpAndSettle();
+    expect(find.text('3 equipos activos'), findsOneWidget);
+    expect(find.text('Ana Pérez'), findsOneWidget);
+    expect(find.text('Carlos Gómez'), findsOneWidget);
+    expect(find.text('Elena Ruiz'), findsOneWidget);
+  });
+
+  testWidgets('filtra por estado con chips y muestra conteos', (tester) async {
+    await prepare(tester);
+    await tester.runAsync(() async {
+      await TicketsDatabase.addTicket(
+        sampleTicket(
+          id: 'TX-EST-001',
+          customerName: 'Cliente Recibido 1',
+          status: 'received',
+        ),
+      );
+      await TicketsDatabase.addTicket(
+        sampleTicket(
+          id: 'TX-EST-002',
+          customerName: 'Cliente Recibido 2',
+          status: 'received',
+        ),
+      );
+      await TicketsDatabase.addTicket(
+        sampleTicket(
+          id: 'TX-EST-003',
+          customerName: 'Cliente Reparación',
+          status: 'inProgress',
+        ),
+      );
+      await TicketsDatabase.addTicket(
+        sampleTicket(
+          id: 'TX-EST-004',
+          customerName: 'Cliente Listo',
+          status: 'ready',
+        ),
+      );
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(theme: appTheme, home: const Home(enableMobileUpload: false)),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('4 equipos activos'), findsOneWidget);
+
+    final allChip = find.byKey(const ValueKey('status-filter-all'));
+    final receivedChip = find.byKey(const ValueKey('status-filter-received'));
+    final inProgressChip = find.byKey(
+      const ValueKey('status-filter-inProgress'),
+    );
+    final readyChip = find.byKey(const ValueKey('status-filter-ready'));
+
+    expect(allChip, findsOneWidget);
+    expect(receivedChip, findsOneWidget);
+    expect(inProgressChip, findsOneWidget);
+    expect(readyChip, findsOneWidget);
+
+    await tester.tap(receivedChip);
+    await tester.pumpAndSettle();
+    expect(find.text('2 de 4 equipos'), findsOneWidget);
+    expect(find.text('Cliente Recibido 1'), findsOneWidget);
+    expect(find.text('Cliente Recibido 2'), findsOneWidget);
+    expect(find.text('Cliente Reparación'), findsNothing);
+    expect(find.text('Cliente Listo'), findsNothing);
+
+    await tester.tap(inProgressChip);
+    await tester.pumpAndSettle();
+    expect(find.text('1 de 4 equipos'), findsOneWidget);
+    expect(find.text('Cliente Reparación'), findsOneWidget);
+    expect(find.text('Cliente Recibido 1'), findsNothing);
+
+    await tester.tap(allChip);
+    await tester.pumpAndSettle();
+    expect(find.text('4 equipos activos'), findsOneWidget);
+    expect(find.text('Cliente Recibido 1'), findsOneWidget);
+    expect(find.text('Cliente Reparación'), findsOneWidget);
+    expect(find.text('Cliente Listo'), findsOneWidget);
+  });
+
+  testWidgets('soporta atajos de teclado Ctrl+F, Escape y Ctrl+N', (
+    tester,
+  ) async {
+    await prepare(tester);
+    await tester.runAsync(() async {
+      await TicketsDatabase.addTicket(sampleTicket());
+    });
+
+    await tester.pumpWidget(
+      MaterialApp(theme: appTheme, home: const Home(enableMobileUpload: false)),
+    );
+    await tester.pumpAndSettle();
+
+    // Ctrl+F enfoca el buscador lateral
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+
+    final searchField = tester.widget<TextField>(
+      find.byKey(const ValueKey('ticket-list-search')),
+    );
+    expect(searchField.focusNode?.hasFocus, isTrue);
+
+    await tester.enterText(
+      find.byKey(const ValueKey('ticket-list-search')),
+      'NoExiste',
+    );
+    await tester.pumpAndSettle();
+    expect(find.text('Sin coincidencias'), findsOneWidget);
+
+    // Escape limpia la búsqueda activa
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Ana Pérez'), findsOneWidget);
+
+    // Ctrl+N abre Nuevo Registro de Equipo
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyN);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await pumpUntilFound(tester, find.text('Nuevo Registro de Equipo'));
+    await tester.pumpAndSettle();
+    expect(find.text('Nuevo Registro de Equipo'), findsOneWidget);
+
+    // Escape cancela el formulario activo
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    await tester.pumpAndSettle();
+    expect(find.text('Nuevo Registro de Equipo'), findsNothing);
+    expect(find.text('Selecciona o registra un equipo'), findsOneWidget);
+  });
+
+  testWidgets(
+    'ordena por fecha, muestra insignia de fotos y no desborda en 1040x700',
+    (tester) async {
+      await prepare(tester);
+      tester.view.physicalSize = const Size(1040, 700);
+      await tester.runAsync(() async {
+        await TicketsDatabase.addTicket(
+          sampleTicket(
+            id: 'TX-ORD-001',
+            customerName: 'Cliente Antiguo',
+          ).copyWith(
+            dateReceived: DateTime(2026, 12, 10, 9, 0),
+            imagePaths: const ['foto1.jpg', 'foto2.jpg'],
+          ),
+        );
+        await TicketsDatabase.addTicket(
+          sampleTicket(
+            id: 'TX-ORD-002',
+            customerName: 'Cliente Reciente',
+          ).copyWith(dateReceived: DateTime(2026, 12, 14, 15, 30)),
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: const Home(enableMobileUpload: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Recientes primero por defecto
+      final recentY = tester.getTopLeft(find.text('Cliente Reciente')).dy;
+      final oldY = tester.getTopLeft(find.text('Cliente Antiguo')).dy;
+      expect(recentY, lessThan(oldY));
+
+      // Insignia con conteo de fotos en la tarjeta
+      final photoIcon = find.byIcon(Icons.photo_camera_outlined);
+      expect(photoIcon, findsOneWidget);
+      final photoBadge = find
+          .ancestor(of: photoIcon, matching: find.byType(Container))
+          .first;
+      expect(
+        find.descendant(of: photoBadge, matching: find.text('2')),
+        findsOneWidget,
+      );
+
+      // Cambiar a antiguos primero
+      await tester.tap(find.text('Recientes primero'));
+      await tester.pumpAndSettle();
+      expect(find.text('Antiguos primero'), findsOneWidget);
+
+      final recentYAfter = tester.getTopLeft(find.text('Cliente Reciente')).dy;
+      final oldYAfter = tester.getTopLeft(find.text('Cliente Antiguo')).dy;
+      expect(oldYAfter, lessThan(recentYAfter));
+    },
+  );
 }

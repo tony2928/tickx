@@ -12,6 +12,7 @@ Future<void> main() async {
     await windowManager.ensureInitialized();
     const windowOptions = WindowOptions(
       title: 'TickX Reparaciones',
+      minimumSize: Size(1040, 700),
       center: true,
       skipTaskbar: false,
     );

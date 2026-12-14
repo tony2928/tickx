@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:tickx/styles.dart';
 
 enum AppNotificationType { info, success, warning, error }
 
@@ -23,12 +24,18 @@ class AppNotification {
 
     final visual = _visualFor(type);
 
-    final entry = OverlayEntry(
+    late final OverlayEntry entry;
+    entry = OverlayEntry(
       builder: (context) => _DesktopNotificationWidget(
         message: message,
-        background: visual.background,
-        border: visual.border,
-        icon: visual.icon,
+        visual: visual,
+        onDismiss: () {
+          if (_currentEntry == entry) {
+            _dismissCurrent();
+          } else {
+            entry.remove();
+          }
+        },
       ),
     );
 
@@ -49,27 +56,31 @@ class AppNotification {
     switch (type) {
       case AppNotificationType.success:
         return const _NotificationVisual(
-          background: Color(0xFFEAF9EF),
-          border: Color(0xFF2E9E5B),
-          icon: Icons.check_circle,
+          accent: AppColors.success,
+          badgeBackground: AppColors.successSoft,
+          border: AppColors.successBorder,
+          icon: Icons.check_circle_rounded,
         );
       case AppNotificationType.warning:
         return const _NotificationVisual(
-          background: Color(0xFFFFF6E8),
-          border: Color(0xFFE2A529),
+          accent: AppColors.warning,
+          badgeBackground: AppColors.warningSoft,
+          border: AppColors.warningBorder,
           icon: Icons.warning_amber_rounded,
         );
       case AppNotificationType.error:
         return const _NotificationVisual(
-          background: Color(0xFFFFEEF0),
-          border: Color(0xFFD6455A),
-          icon: Icons.error,
+          accent: AppColors.danger,
+          badgeBackground: AppColors.dangerSoft,
+          border: AppColors.dangerBorder,
+          icon: Icons.error_rounded,
         );
       case AppNotificationType.info:
         return const _NotificationVisual(
-          background: Color(0xFFEDF4FF),
-          border: Color(0xFF3B82F6),
-          icon: Icons.info,
+          accent: AppColors.info,
+          badgeBackground: AppColors.infoSoft,
+          border: AppColors.infoBorder,
+          icon: Icons.info_rounded,
         );
     }
   }
@@ -77,15 +88,13 @@ class AppNotification {
 
 class _DesktopNotificationWidget extends StatefulWidget {
   final String message;
-  final Color background;
-  final Color border;
-  final IconData icon;
+  final _NotificationVisual visual;
+  final VoidCallback onDismiss;
 
   const _DesktopNotificationWidget({
     required this.message,
-    required this.background,
-    required this.border,
-    required this.icon,
+    required this.visual,
+    required this.onDismiss,
   });
 
   @override
@@ -125,51 +134,83 @@ class _DesktopNotificationWidgetState extends State<_DesktopNotificationWidget>
 
   @override
   Widget build(BuildContext context) {
-    final topPadding = MediaQuery.of(context).padding.top;
+    final topPadding = MediaQuery.maybePaddingOf(context)?.top ?? 0;
 
     return Positioned(
-      top: topPadding + 16,
-      right: 18,
+      top: topPadding + AppSpacing.md,
+      right: AppSpacing.lg,
       child: Material(
-        color: Colors.transparent,
+        type: MaterialType.transparency,
         child: SlideTransition(
           position: _offsetAnimation,
           child: FadeTransition(
             opacity: _opacityAnimation,
             child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 430),
+              constraints: const BoxConstraints(maxWidth: 440),
               child: Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 14,
-                  vertical: 12,
-                ),
+                padding: const EdgeInsets.fromLTRB(12, 10, 8, 10),
                 decoration: BoxDecoration(
-                  color: widget.background,
-                  borderRadius: BorderRadius.circular(14),
-                  border: Border.all(color: widget.border, width: 1.2),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x22000000),
-                      blurRadius: 14,
-                      offset: Offset(0, 4),
-                    ),
-                  ],
+                  color: AppColors.surface,
+                  borderRadius: AppRadii.lgBorder,
+                  border: Border.all(color: widget.visual.border),
+                  boxShadow: AppShadows.floating,
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Icon(widget.icon, color: widget.border, size: 20),
-                    const SizedBox(width: 10),
+                    Container(
+                      width: 30,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: widget.visual.badgeBackground,
+                        borderRadius: AppRadii.smBorder,
+                        border: Border.all(color: widget.visual.border),
+                      ),
+                      alignment: Alignment.center,
+                      child: Icon(
+                        widget.visual.icon,
+                        color: widget.visual.accent,
+                        size: 17,
+                      ),
+                    ),
+                    const SizedBox(width: AppSpacing.sm),
                     Flexible(
-                      child: Text(
-                        widget.message,
-                        style: const TextStyle(
-                          fontSize: 13.5,
-                          fontWeight: FontWeight.w600,
-                          color: Color(0xFF1F2937),
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(minHeight: 30),
+                        child: Align(
+                          alignment: Alignment.centerLeft,
+                          widthFactor: 1.0,
+                          child: Text(
+                            widget.message,
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              height: 1.35,
+                              color: AppColors.inkPrimary,
+                            ),
+                          ),
                         ),
                       ),
+                    ),
+                    const SizedBox(width: AppSpacing.xs),
+                    IconButton(
+                      onPressed: widget.onDismiss,
+                      tooltip: 'Cerrar',
+                      visualDensity: VisualDensity.compact,
+                      constraints: const BoxConstraints.tightFor(
+                        width: 28,
+                        height: 28,
+                      ),
+                      padding: EdgeInsets.zero,
+                      style: IconButton.styleFrom(
+                        foregroundColor: AppColors.inkMuted,
+                        hoverColor: AppColors.surfaceHover,
+                        shape: const RoundedRectangleBorder(
+                          borderRadius: AppRadii.smBorder,
+                        ),
+                      ),
+                      icon: const Icon(Icons.close_rounded, size: 16),
                     ),
                   ],
                 ),
@@ -182,13 +223,16 @@ class _DesktopNotificationWidgetState extends State<_DesktopNotificationWidget>
   }
 }
 
+@immutable
 class _NotificationVisual {
-  final Color background;
+  final Color accent;
+  final Color badgeBackground;
   final Color border;
   final IconData icon;
 
   const _NotificationVisual({
-    required this.background,
+    required this.accent,
+    required this.badgeBackground,
     required this.border,
     required this.icon,
   });
