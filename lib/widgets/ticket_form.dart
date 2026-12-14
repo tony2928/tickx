@@ -49,6 +49,7 @@ class _TicketFormState extends State<TicketForm> {
   bool _submittedOnce = false;
   MobileUploadServer? _mobileUploadServer;
   String? _mobileUploadUrl;
+  int _mobileReceivedCount = 0;
   bool _startingMobileServer = false;
   String? _mobileServerError;
   bool _saving = false;
@@ -747,7 +748,7 @@ class _TicketFormState extends State<TicketForm> {
               const SizedBox(width: AppSpacing.sm),
               Flexible(
                 child: Text(
-                  'Iniciando servidor para carga desde celular...',
+                  'Iniciando sesión para carga desde celular…',
                   style: textTheme.bodyMedium?.copyWith(
                     color: AppColors.infoInk,
                     fontWeight: FontWeight.w600,
@@ -883,9 +884,42 @@ class _TicketFormState extends State<TicketForm> {
           ),
           const SizedBox(height: AppSpacing.xs),
           Text(
-            'Escanea el código QR con tu teléfono para tomar o subir fotos directo a este ticket.',
+            'Escanea el QR con tu celular y elige fotos de la galería o toma una nueva. Se agregarán a este ticket.',
             style: textTheme.bodySmall?.copyWith(color: AppColors.inkSecondary),
           ),
+          if (_mobileReceivedCount > 0) ...[
+            const SizedBox(height: AppSpacing.sm),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+              decoration: BoxDecoration(
+                color: AppColors.successSoft,
+                borderRadius: AppRadii.smBorder,
+                border: Border.all(color: AppColors.successBorder),
+              ),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.check_circle_outline_rounded,
+                    size: 16,
+                    color: AppColors.success,
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      _mobileReceivedCount == 1
+                          ? '1 foto recibida desde el celular'
+                          : '$_mobileReceivedCount fotos recibidas desde el celular',
+                      style: textTheme.bodySmall?.copyWith(
+                        color: AppColors.successInk,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
           const SizedBox(height: AppSpacing.sm),
           Center(
             child: Container(
@@ -903,32 +937,40 @@ class _TicketFormState extends State<TicketForm> {
               ),
             ),
           ),
+          const SizedBox(height: 6),
+          Center(
+            child: Text(
+              'El enlace vence al cerrar el formulario',
+              textAlign: TextAlign.center,
+              style: textTheme.bodySmall?.copyWith(
+                color: AppColors.inkMuted,
+                fontSize: 11.5,
+              ),
+            ),
+          ),
           const SizedBox(height: AppSpacing.sm),
-          Row(
-            children: [
-              Expanded(
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 10,
-                    vertical: 9,
-                  ),
-                  decoration: BoxDecoration(
-                    color: AppColors.surface,
-                    borderRadius: AppRadii.smBorder,
-                    border: Border.all(color: AppColors.border),
-                  ),
-                  child: SelectableText(
-                    _mobileUploadUrl!,
-                    maxLines: 1,
-                    style: AppTypography.tabularMeta.copyWith(
-                      fontSize: 12,
-                      color: AppColors.inkSecondary,
-                    ),
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final urlField = Container(
+                padding: const EdgeInsets.symmetric(
+                  horizontal: 10,
+                  vertical: 9,
+                ),
+                decoration: BoxDecoration(
+                  color: AppColors.surface,
+                  borderRadius: AppRadii.smBorder,
+                  border: Border.all(color: AppColors.border),
+                ),
+                child: SelectableText(
+                  _mobileUploadUrl!,
+                  maxLines: 1,
+                  style: AppTypography.tabularMeta.copyWith(
+                    fontSize: 12,
+                    color: AppColors.inkSecondary,
                   ),
                 ),
-              ),
-              const SizedBox(width: AppSpacing.xs),
-              OutlinedButton.icon(
+              );
+              final copyButton = OutlinedButton.icon(
                 onPressed: _saving
                     ? null
                     : () async {
@@ -945,8 +987,27 @@ class _TicketFormState extends State<TicketForm> {
                       },
                 icon: const Icon(Icons.copy_rounded, size: 16),
                 label: const Text('Copiar enlace'),
-              ),
-            ],
+              );
+
+              if (constraints.maxWidth < 340) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    urlField,
+                    const SizedBox(height: AppSpacing.xs),
+                    copyButton,
+                  ],
+                );
+              }
+
+              return Row(
+                children: [
+                  Expanded(child: urlField),
+                  const SizedBox(width: AppSpacing.xs),
+                  copyButton,
+                ],
+              );
+            },
           ),
         ],
       ),
@@ -1310,6 +1371,7 @@ class _TicketFormState extends State<TicketForm> {
       _startingMobileServer = true;
       _mobileServerError = null;
       _mobileUploadUrl = null;
+      _mobileReceivedCount = 0;
     });
 
     try {
@@ -1321,6 +1383,7 @@ class _TicketFormState extends State<TicketForm> {
             return;
           }
           setState(() {
+            _mobileReceivedCount += 1;
             if (!_imagePaths.contains(savedPath)) {
               _imagePaths.add(savedPath);
             }

@@ -78,9 +78,10 @@ Al abrir un registro nuevo, TickX inicia un servidor local temporal y muestra un
 
 1. Conecta la PC y el celular a la misma red Wi-Fi.
 2. Escanea el QR o escribe el enlace en el navegador del celular.
-3. Toma o elige las fotos y pulsa **Subir imágenes**.
+3. Pulsa **Elegir de la galería** para seleccionar una o varias fotos guardadas, o **Tomar foto** para usar la cámara en ese momento.
+4. Revisa las miniaturas, quita las que no quieras y pulsa **Subir fotos**. Cada foto se envía por separado y muestra su propio progreso; si alguna falla, las demás continúan y puedes reintentar solo las fallidas.
 
-La carga se limita a un máximo de **8 imágenes por envío** y **15 MB por imagen**, en formato JPG, PNG o WebP. El enlace incluye un token aleatorio de la sesión; deja de funcionar cuando se cierra el formulario. Las imágenes quedan asociadas al ticket hasta que se guarda o se cancela el registro.
+La carga se limita a un máximo de **8 imágenes por solicitud** y **15 MB por imagen**, en formato JPG, PNG o WebP. Las fotos pesadas o en otros formatos que el navegador pueda leer se convierten o reducen a JPG en el celular antes de enviarse. El enlace incluye un token aleatorio de la sesión; deja de funcionar cuando se cierra el formulario. Las imágenes quedan asociadas al ticket hasta que se guarda o se cancela el registro.
 
 Si Windows muestra un aviso del Firewall, permite el acceso en redes privadas. La carga no requiere internet, solo que ambos dispositivos se vean en la red local. Algunas redes de invitados o con aislamiento de clientes bloquean la comunicación entre dispositivos; en ese caso usa otro Wi-Fi, comparte datos desde el celular o conecta las fotos desde la PC.
 
@@ -127,7 +128,7 @@ Las pruebas cubren:
 - Alta, edición, estados, archivado, borrado y reapertura de la base.
 - IDs únicos.
 - Copia, conservación, eliminación y reversión de fotos administradas.
-- Token, validación de formato/tamaño y limpieza del servidor de carga móvil.
+- Token, selectores separados de galería y cámara, cabeceras de seguridad, página de sesión terminada, validación de formato/tamaño y limpieza del servidor de carga móvil.
 - Generación de PDF con acentos e imágenes.
 - Flujos de interfaz: listar/ver un ticket, búsqueda y filtros por estado, atajos de teclado, crear desde archivados, validación del formulario y guardado sin mutar el original.
 

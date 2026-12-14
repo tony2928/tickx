@@ -1,13 +1,22 @@
+import 'dart:convert';
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:path/path.dart' as p;
 import 'package:tickx/data/db.dart';
 import 'package:tickx/home.dart';
 import 'package:tickx/models/ticket.dart';
 import 'package:tickx/styles.dart';
+import 'package:tickx/widgets/app_notification.dart';
+import 'package:tickx/widgets/photo_lightbox.dart';
 import 'package:tickx/widgets/ticket_form.dart';
 
 import 'test_helpers.dart';
+
+const String _onePixelPngBase64 =
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=';
 
 const _nameKey = ValueKey('ticket-field-Nombre del Cliente');
 const _phoneKey = ValueKey('ticket-field-Teléfono');
@@ -424,6 +433,15 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Nuevo Registro de Equipo'), findsOneWidget);
 
+    // Ctrl+F no roba el foco del formulario activo hacia la lista lateral
+    await tester.tap(find.byKey(_nameKey));
+    await tester.pump();
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+    await tester.sendKeyEvent(LogicalKeyboardKey.keyF);
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+    await tester.pumpAndSettle();
+    expect(searchField.focusNode?.hasFocus, isFalse);
+
     // Escape cancela el formulario activo
     await tester.sendKeyEvent(LogicalKeyboardKey.escape);
     await tester.pumpAndSettle();
@@ -488,4 +506,268 @@ void main() {
       expect(oldYAfter, lessThan(recentYAfter));
     },
   );
+
+  testWidgets(
+    'abre PhotoLightbox, navega, hace zoom, cierra y maneja imagen rota',
+    (tester) async {
+      final storage = await prepare(tester);
+      late String validImagePath;
+      late String missingImagePath;
+
+      await tester.runAsync(() async {
+        final imageFile = File(p.join(storage.root.path, 'foto-uno.png'));
+        await imageFile.writeAsBytes(base64Decode(_onePixelPngBase64));
+        validImagePath = imageFile.path;
+        missingImagePath = p.join(storage.root.path, 'foto-rota.jpg');
+
+        await TicketsDatabase.addTicket(
+          sampleTicket(
+            id: 'TX-FOTO-001',
+            customerName: 'Sofía Castro',
+          ).copyWith(imagePaths: [validImagePath, missingImagePath]),
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: const Home(enableMobileUpload: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Sofía Castro'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Ampliar foto-uno.png'));
+      await tester.pumpAndSettle();
+
+      expect(find.byType(PhotoLightbox), findsOneWidget);
+      expect(find.text('1 de 2'), findsOneWidget);
+      expect(find.text('foto-uno.png'), findsWidgets);
+      expect(find.text('100%'), findsOneWidget);
+
+      // Controles de zoom
+      await tester.tap(find.byTooltip('Acercar'));
+      await tester.pumpAndSettle();
+      expect(find.text('125%'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Alejar'));
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Acercar'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('Restablecer zoom'));
+      await tester.pumpAndSettle();
+      expect(find.text('100%'), findsOneWidget);
+
+      // Siguiente hacia imagen faltante/dañada
+      await tester.tap(find.byTooltip('Siguiente'));
+      await tester.pumpAndSettle();
+      expect(find.text('2 de 2'), findsOneWidget);
+      await pumpUntilFound(tester, find.text('No se pudo cargar la imagen'));
+      expect(find.text('El archivo no existe o está dañado.'), findsOneWidget);
+
+      // Navegación con teclado (ArrowLeft / ArrowRight) y botón Anterior
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowLeft);
+      await tester.pumpAndSettle();
+      expect(find.text('1 de 2'), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+      await tester.pumpAndSettle();
+      expect(find.text('2 de 2'), findsOneWidget);
+
+      await tester.tap(find.byTooltip('Anterior'));
+      await tester.pumpAndSettle();
+      expect(find.text('1 de 2'), findsOneWidget);
+
+      // Cerrar con botón Cerrar
+      await tester.tap(find.byTooltip('Cerrar'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotoLightbox), findsNothing);
+
+      // Reabrir y cerrar con Escape
+      await tester.tap(find.byTooltip('Ampliar foto-uno.png'));
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotoLightbox), findsOneWidget);
+
+      await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      await tester.pumpAndSettle();
+      expect(find.byType(PhotoLightbox), findsNothing);
+      expect(find.text('Ticket: TX-FOTO-001'), findsOneWidget);
+    },
+  );
+
+  testWidgets(
+    'actualiza estado desde pipeline y menú en detalle y copia el folio',
+    (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await TicketsDatabase.addTicket(
+          sampleTicket(
+            id: 'TX-DET-001',
+            customerName: 'Lucía Vega',
+            status: 'received',
+          ),
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: const Home(enableMobileUpload: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Lucía Vega'));
+      await tester.pumpAndSettle();
+
+      // Copiar folio desde el chip de ID
+      await tester.tap(find.text('Ticket: TX-DET-001'));
+      await pumpUntilFound(
+        tester,
+        find.textContaining('Folio copiado: TX-DET-001'),
+      );
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.tap(find.byTooltip('Cerrar'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('Folio copiado: TX-DET-001'), findsNothing);
+
+      // Cambiar estado haciendo clic en una etapa del pipeline interactivo
+      await tester.runAsync(() async {
+        await tester.tap(find.byTooltip('Cambiar estado a En reparación'));
+        await Future<void>.delayed(const Duration(milliseconds: 300));
+      });
+      await tester.pumpAndSettle();
+      expect(
+        TicketsDatabase.activeTickets.single.status,
+        RepairStatus.inProgress,
+      );
+      expect(find.byTooltip('Estado actual: En reparación'), findsOneWidget);
+
+      // Cambiar estado desde el menú desplegable del encabezado
+      await tester.tap(find.byTooltip('Cambiar estado de reparación'));
+      await tester.pumpAndSettle();
+      await tester.tap(
+        find.descendant(
+          of: find.byType(PopupMenuItem<RepairStatus>),
+          matching: find.text('Listo para entregar'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      for (var i = 0; i < 40; i++) {
+        await tester.pump(const Duration(milliseconds: 20));
+        if (TicketsDatabase.activeTickets.single.status == RepairStatus.ready) {
+          break;
+        }
+        await tester.runAsync(() async {
+          await Future<void>.delayed(const Duration(milliseconds: 30));
+        });
+      }
+      await tester.pumpAndSettle();
+      expect(TicketsDatabase.activeTickets.single.status, RepairStatus.ready);
+      expect(
+        find.byTooltip('Estado actual: Listo para entregar'),
+        findsOneWidget,
+      );
+    },
+  );
+
+  testWidgets(
+    'edita un ticket desde Home, cambia tipo de dispositivo y guarda cambios',
+    (tester) async {
+      await prepare(tester);
+      await tester.runAsync(() async {
+        await TicketsDatabase.addTicket(
+          sampleTicket(id: 'TX-EDIT-001', customerName: 'Mario Díaz'),
+        );
+      });
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: appTheme,
+          home: const Home(enableMobileUpload: false),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('Mario Díaz'));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('Editar'));
+      await tester.pumpAndSettle();
+      expect(find.text('Editar Registro'), findsOneWidget);
+      expect(
+        find.descendant(
+          of: find.byType(TicketForm),
+          matching: find.text('TX-EDIT-001'),
+        ),
+        findsOneWidget,
+      );
+
+      await tester.tap(find.byTooltip('Computadora de escritorio'));
+      await tester.pumpAndSettle();
+
+      await tester.enterText(find.byKey(_nameKey), 'Mario Díaz Actualizado');
+      await tester.enterText(find.byKey(_modelKey), 'Dell OptiPlex 7090');
+
+      final saveButton = find.widgetWithText(FilledButton, 'Guardar Cambios');
+      await tester.runAsync(() async {
+        await tester.tap(saveButton);
+        await Future<void>.delayed(const Duration(milliseconds: 400));
+      });
+      await tester.pumpAndSettle();
+
+      expect(find.text('Editar Registro'), findsNothing);
+      expect(find.text('Mario Díaz Actualizado'), findsWidgets);
+      expect(find.text('Computadora de escritorio'), findsWidgets);
+      expect(find.text('Dell OptiPlex 7090'), findsWidgets);
+
+      final updated = TicketsDatabase.activeTickets.single;
+      expect(updated.customerName, 'Mario Díaz Actualizado');
+      expect(updated.deviceType, DeviceType.desktop);
+      expect(updated.deviceModel, 'Dell OptiPlex 7090');
+    },
+  );
+
+  testWidgets('AppNotification se cierra inmediatamente al pulsar Cerrar', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: appTheme,
+        home: Scaffold(
+          body: Builder(
+            builder: (context) => Center(
+              child: FilledButton(
+                onPressed: () {
+                  AppNotification.show(
+                    context,
+                    message: 'Aviso de prueba inmediato',
+                    type: AppNotificationType.success,
+                    duration: const Duration(seconds: 10),
+                  );
+                },
+                child: const Text('Mostrar aviso'),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Mostrar aviso'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 250));
+
+    expect(find.text('Aviso de prueba inmediato'), findsOneWidget);
+
+    await tester.tap(find.byTooltip('Cerrar'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Aviso de prueba inmediato'), findsNothing);
+  });
 }

@@ -67,6 +67,61 @@ void main() {
   );
 
   test(
+    'separa la galería y la cámara y protege la página con cabeceras',
+    () async {
+      final page = await _request(baseUri, method: 'GET');
+      expect(page.statusCode, HttpStatus.ok);
+
+      final galleryTag = RegExp(
+        r'<input[^>]*\bid="galleryInput"[^>]*>',
+      ).firstMatch(page.body)?.group(0);
+      expect(galleryTag, isNotNull);
+      expect(galleryTag, contains('multiple'));
+      expect(galleryTag, contains('accept="image/*"'));
+      expect(galleryTag, isNot(contains('capture')));
+
+      final cameraTag = RegExp(
+        r'<input[^>]*\bid="cameraInput"[^>]*>',
+      ).firstMatch(page.body)?.group(0);
+      expect(cameraTag, isNotNull);
+      expect(cameraTag, contains('capture="environment"'));
+      expect(cameraTag, isNot(contains('multiple')));
+
+      expect(page.headers['cache-control'], 'no-store');
+      expect(page.headers['x-content-type-options'], 'nosniff');
+      expect(page.headers['referrer-policy'], 'no-referrer');
+      expect(
+        page.headers['content-security-policy'],
+        contains("default-src 'none'"),
+      );
+    },
+  );
+
+  test(
+    'muestra una página de sesión terminada y JSON de error al caducar',
+    () async {
+      final expiredUri = baseUri.replace(queryParameters: {'token': '0' * 32});
+
+      final page = await _request(expiredUri, method: 'GET');
+      expect(page.statusCode, HttpStatus.forbidden);
+      expect(page.headers['content-type'], contains('text/html'));
+      expect(page.body, contains('Esta sesión ya terminó'));
+      expect(page.body, isNot(contains(baseUri.queryParameters['token']!)));
+
+      final uploadUri = baseUri.replace(
+        path: '/upload',
+        queryParameters: {'token': '0' * 32},
+      );
+      final upload = await _request(uploadUri, method: 'POST');
+      expect(upload.statusCode, HttpStatus.forbidden);
+      expect(upload.headers['content-type'], contains('application/json'));
+      final data = jsonDecode(upload.body) as Map<String, dynamic>;
+      expect(data['ok'], isFalse);
+      expect(data['error'], contains('sesión'));
+    },
+  );
+
+  test(
     'acepta una imagen válida, notifica la ruta y limpia al detener',
     () async {
       final response = await _upload(
@@ -161,7 +216,11 @@ Future<_HttpResult> _upload(
     request.add(body);
     final response = await request.close();
     final responseBody = await utf8.decoder.bind(response).join();
-    return _HttpResult(response.statusCode, responseBody);
+    return _HttpResult(
+      response.statusCode,
+      responseBody,
+      _headerMap(response.headers),
+    );
   } finally {
     client.close(force: true);
   }
@@ -173,15 +232,24 @@ Future<_HttpResult> _request(Uri uri, {required String method}) async {
     final request = await client.openUrl(method, uri);
     final response = await request.close();
     final body = await utf8.decoder.bind(response).join();
-    return _HttpResult(response.statusCode, body);
+    return _HttpResult(response.statusCode, body, _headerMap(response.headers));
   } finally {
     client.close(force: true);
   }
 }
 
+Map<String, String> _headerMap(HttpHeaders headers) {
+  final result = <String, String>{};
+  headers.forEach((name, values) {
+    result[name.toLowerCase()] = values.join(', ');
+  });
+  return result;
+}
+
 class _HttpResult {
   final int statusCode;
   final String body;
+  final Map<String, String> headers;
 
-  const _HttpResult(this.statusCode, this.body);
+  const _HttpResult(this.statusCode, this.body, this.headers);
 }
